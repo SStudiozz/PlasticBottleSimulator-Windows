@@ -124,8 +124,7 @@ jobs:
             --config.extraMetadata.main=main.js `
             --config.directories.output=dist-${arch} `
             --config.win.artifactName="PlasticBottleSimulator-${arch}.exe" `
-            --config.asar=true `
-            --config.files="main.js;assets/**;package.json"
+            --config.asar=true   
 
           if ($LASTEXITCODE -ne 0) {
             throw "Electron build failed for $arch."
