@@ -1,48 +1,103 @@
-name: Build Windows EXE
+
+name: Build Plastic Bottle Simulator Windows EXE
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 30
 
-      - uses: actions/setup-node@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: "20"
+          cache: npm
+
+      - name: Download game HTML
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          New-Item -ItemType Directory -Force -Path assets | Out-Null
+
+          $url = "https://files.catbox.moe/eadr36.html"
+          $output = "assets/Plastic_Bottle_Simulator_PC.html"
+
+          Write-Host "Downloading Plastic Bottle Simulator..."
+
+          curl.exe `
+            --fail `
+            --location `
+            --retry 5 `
+            --retry-all-errors `
+            --connect-timeout 20 `
+            --max-time 240 `
+            $url `
+            --output $output
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Game download failed."
+          }
+
+          if (!(Test-Path $output)) {
+            throw "Game HTML was not created."
+          }
+
+          $file = Get-Item $output
+
+          if ($file.Length -lt 1MB) {
+            throw "Downloaded HTML is unexpectedly small."
+          }
+
+          $html = Get-Content $output -Raw
+
+          if ($html -notmatch '(?i)<html|<!doctype\s+html') {
+            throw "Downloaded file is not valid HTML."
+          }
+
+          Write-Host "Download successful: $($file.Length) bytes"
 
       - name: Install dependencies
         run: npm install
 
-      - name: Assemble game HTML from parts
-        shell: bash
-        run: |
-          mkdir -p assets
-          if [ -f assets/Plastic_Bottle_Simulator_PC.html ]; then
-            echo "Full HTML present"
-          else
-            echo "Concatenating html_part_*"
-            cat assets/html_part_* > assets/Plastic_Bottle_Simulator_PC.html
-          fi
-          ls -la assets/Plastic_Bottle_Simulator_PC.html
-          wc -c assets/Plastic_Bottle_Simulator_PC.html
-
-      - name: Build portable EXE (x64)
+      - name: Build portable Windows EXE
         run: npx electron-builder --win portable --x64
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: List dist
-        shell: bash
-        run: ls -la dist/ || true
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist -Filter "*.exe" |
+            Select-Object -First 1
 
-      - name: Upload EXE artifact
+          if (!$exe) {
+            throw "No EXE was generated."
+          }
+
+          if ($exe.Length -lt 10MB) {
+            throw "EXE is unexpectedly small."
+          }
+
+          Write-Host "Build successful: $($exe.FullName)"
+          Write-Host "Size: $($exe.Length) bytes"
+
+      - name: Upload Windows EXE
         uses: actions/upload-artifact@v4
         with:
           name: PlasticBottleSimulator-Windows
           path: dist/*.exe
           if-no-files-found: error
+          retention-days: 30
