@@ -1,5 +1,5 @@
 
-name: Build Plastic Bottle Simulator Windows EXE
+name: Build Plastic Bottle Simulator - Windows x86 and x64
 
 on:
   workflow_dispatch:
@@ -12,8 +12,13 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
-    timeout-minutes: 30
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [ia32, x64]
 
     steps:
       - name: Checkout repository
@@ -23,81 +28,131 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: npm
 
       - name: Download game HTML
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-
-          New-Item -ItemType Directory -Force -Path assets | Out-Null
+          New-Item -ItemType Directory -Force assets | Out-Null
 
           $url = "https://files.catbox.moe/eadr36.html"
           $output = "assets/Plastic_Bottle_Simulator_PC.html"
 
-          Write-Host "Downloading Plastic Bottle Simulator..."
-
-          curl.exe `
-            --fail `
-            --location `
-            --retry 5 `
-            --retry-all-errors `
-            --connect-timeout 20 `
-            --max-time 240 `
-            $url `
-            --output $output
+          curl.exe --fail --location --retry 5 --retry-all-errors `
+            --connect-timeout 20 --max-time 300 `
+            $url --output $output
 
           if ($LASTEXITCODE -ne 0) {
             throw "Game download failed."
           }
 
-          if (!(Test-Path $output)) {
-            throw "Game HTML was not created."
-          }
-
-          $file = Get-Item $output
-
-          if ($file.Length -lt 1MB) {
+          if ((Get-Item $output).Length -lt 1MB) {
             throw "Downloaded HTML is unexpectedly small."
           }
 
           $html = Get-Content $output -Raw
-
           if ($html -notmatch '(?i)<html|<!doctype\s+html') {
             throw "Downloaded file is not valid HTML."
           }
 
-          Write-Host "Download successful: $($file.Length) bytes"
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Build portable Windows EXE
-        run: npx electron-builder --win portable --x64
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Verify executable
+      - name: Configure Electron application
         shell: pwsh
         run: |
-          $exe = Get-ChildItem dist -Filter "*.exe" |
+          $ErrorActionPreference = "Stop"
+
+          @'
+          {
+            "name": "plastic-bottle-simulator",
+            "version": "1.0.0",
+            "description": "Plastic Bottle Simulator",
+            "main": "main.js",
+            "devDependencies": {
+              "electron": "22.3.27",
+              "electron-builder": "24.13.3"
+            }
+          }
+          '@ | Set-Content package.json -Encoding UTF8
+
+          @'
+          const { app, BrowserWindow } = require("electron");
+          const path = require("path");
+
+          app.commandLine.appendSwitch(
+            "autoplay-policy",
+            "no-user-gesture-required"
+          );
+
+          function createWindow() {
+            const win = new BrowserWindow({
+              fullscreen: true,
+              frame: false,
+              autoHideMenuBar: true,
+              backgroundColor: "#000000",
+              webPreferences: {
+                nodeIntegration: false,
+                contextIsolation: true,
+                sandbox: true,
+                webgl: true
+              }
+            });
+
+            win.setMenuBarVisibility(false);
+
+            win.loadFile(
+              path.join(__dirname, "assets", "Plastic_Bottle_Simulator_PC.html")
+            );
+          }
+
+          app.whenReady().then(createWindow);
+
+          app.on("window-all-closed", () => app.quit());
+          '@ | Set-Content main.js -Encoding UTF8
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build portable EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $arch = "${{ matrix.architecture }}"
+
+          npx electron-builder `
+            --win portable `
+            --${arch} `
+            --config.extraMetadata.main=main.js `
+            --config.directories.output=dist-${arch} `
+            --config.win.artifactName="PlasticBottleSimulator-${arch}.exe" `
+            --config.asar=true `
+            --config.files="main.js;assets/**;package.json"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Electron build failed for $arch."
+          }
+
+      - name: Verify EXE
+        shell: pwsh
+        run: |
+          $arch = "${{ matrix.architecture }}"
+          $exe = Get-ChildItem "dist-$arch" -Filter "*.exe" |
             Select-Object -First 1
 
           if (!$exe) {
-            throw "No EXE was generated."
+            throw "No executable was generated for $arch."
           }
 
           if ($exe.Length -lt 10MB) {
-            throw "EXE is unexpectedly small."
+            throw "Executable is unexpectedly small."
           }
 
-          Write-Host "Build successful: $($exe.FullName)"
+          Write-Host "Built $($exe.FullName)"
           Write-Host "Size: $($exe.Length) bytes"
 
-      - name: Upload Windows EXE
+      - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
-          name: PlasticBottleSimulator-Windows
-          path: dist/*.exe
+          name: PlasticBottleSimulator-${{ matrix.architecture }}
+          path: dist-${{ matrix.architecture }}/*.exe
           if-no-files-found: error
           retention-days: 30
