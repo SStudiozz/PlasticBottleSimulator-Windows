@@ -1,0 +1,45 @@
+{
+  "name": "plastic-bottle-simulator",
+  "version": "1.0.0",
+  "description": "Plastic Bottle Simulator — Windows PC build",
+  "main": "main.js",
+  "author": "S_Studiozz",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --win portable --x64",
+    "pack:ia32": "electron-builder --win portable --ia32",
+    "dist": "electron-builder --win portable --x64 --ia32"
+  },
+  "build": {
+    "appId": "com.sstudiozz.plasticbottlesimulator",
+    "productName": "PlasticBottleSimulator",
+    "copyright": "S_Studiozz",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "PlasticBottleSimulator.exe"
+    },
+    "portable": {
+      "artifactName": "PlasticBottleSimulator.exe"
+    },
+    "compression": "maximum",
+    "asar": true
+  },
+  "devDependencies": {
+    "electron": "22.3.27",
+    "electron-builder": "24.13.3"
+  }
+}

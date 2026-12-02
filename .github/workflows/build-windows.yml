@@ -1,0 +1,49 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Assemble game HTML from parts
+        shell: bash
+        run: |
+          mkdir -p assets
+          if [ -f assets/Plastic_Bottle_Simulator_PC.html ]; then
+            echo "Full HTML present"
+          else
+            echo "Concatenating html_part_*"
+            cat assets/html_part_* > assets/Plastic_Bottle_Simulator_PC.html
+          fi
+          ls -la assets/Plastic_Bottle_Simulator_PC.html
+          wc -c assets/Plastic_Bottle_Simulator_PC.html
+
+      - name: Build portable EXE (x64)
+        run: npx electron-builder --win portable --x64
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: List dist
+        shell: bash
+        run: ls -la dist/ || true
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlasticBottleSimulator-Windows
+          path: dist/*.exe
+          if-no-files-found: error
