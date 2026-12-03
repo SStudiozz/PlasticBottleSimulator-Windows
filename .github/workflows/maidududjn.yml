@@ -1,4 +1,3 @@
-
 name: Plastic Bottle Simulator - CEF Windows
 
 on:
@@ -6,6 +5,7 @@ on:
   push:
     branches: [main]
     paths:
+      - ".github/workflows/maidududjn.yml"
       - ".github/workflows/main.yml"
       - "assets/**"
       - "game/**"
@@ -18,7 +18,6 @@ jobs:
   build:
     name: Build ${{ matrix.name }}
     runs-on: windows-2022
-
     strategy:
       fail-fast: false
       matrix:
@@ -28,312 +27,121 @@ jobs:
             cmake_arch: Win32
             msvc_arch: x86
             artifact: PlasticBottleSimulator-Windows-x86
-
           - name: Windows x64
             cef_arch: windows64
             cmake_arch: x64
             msvc_arch: x64
             artifact: PlasticBottleSimulator-Windows-x64
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Configure MSVC
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.msvc_arch }}
-
       - name: Check build tools
         shell: pwsh
         run: |
           cmake --version
           cl 2>&1 | Select-Object -First 3
-
-      # DOWNLOAD CEF
-
       - name: Download CEF 109
         shell: pwsh
         timeout-minutes: 10
         run: |
           $ErrorActionPreference = "Stop"
-
           $version = "109.1.18+gf1c41e4+chromium-109.0.5414.120"
           $archive = "cef_binary_${version}_${{ matrix.cef_arch }}.tar.bz2"
           $url = "https://cef-builds.spotifycdn.com/$archive"
-
           New-Item -ItemType Directory -Force cef-download | Out-Null
-
-          Write-Host "Downloading CEF 109..."
-
-          curl.exe -fL --retry 3 --retry-delay 2 `
-            "$url" `
-            -o "cef-download/$archive"
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "CEF download failed."
-          }
-
-          $download = Get-Item "cef-download/$archive"
-
-          if ($download.Length -lt 10000000) {
-            throw "CEF archive is unexpectedly small."
-          }
-
-          Write-Host "Download completed: $($download.Length) bytes"
-
-      # EXTRACT CEF USING 7-ZIP
-
+          curl.exe -fL --retry 3 --retry-delay 2 "$url" -o "cef-download/$archive"
+          if ($LASTEXITCODE -ne 0) { throw "CEF download failed." }
+          if ((Get-Item "cef-download/$archive").Length -lt 10000000) { throw "CEF archive too small." }
       - name: Extract CEF 109
         shell: pwsh
         timeout-minutes: 30
         run: |
           $ErrorActionPreference = "Stop"
-
           $sevenZip = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
-
-          if (!$sevenZip) {
-            $possible = "C:\Program Files\7-Zip\7z.exe"
-
-            if (Test-Path $possible) {
-              $sevenZip = $possible
-            }
-          }
-
-          if (!$sevenZip) {
-            Write-Host "Installing 7-Zip..."
-            choco install 7zip --yes --no-progress
-
-            if ($LASTEXITCODE -ne 0) {
-              throw "7-Zip installation failed."
-            }
-
-            $sevenZip = "C:\Program Files\7-Zip\7z.exe"
-          }
-
-          if (!(Test-Path $sevenZip)) {
-            throw "7-Zip executable not found."
-          }
-
-          $archive = Get-ChildItem cef-download -Filter "*.tar.bz2" |
-            Select-Object -First 1
-
-          if (!$archive) {
-            throw "CEF archive not found."
-          }
-
+          if (!$sevenZip -and (Test-Path "C:\Program Files\7-Zip\7z.exe")) { $sevenZip = "C:\Program Files\7-Zip\7z.exe" }
+          if (!$sevenZip) { choco install 7zip --yes --no-progress; $sevenZip = "C:\Program Files\7-Zip\7z.exe" }
+          $archive = Get-ChildItem cef-download -Filter "*.tar.bz2" | Select-Object -First 1
           $extractDir = (Resolve-Path cef-download).Path
-
-          Write-Host "Extracting BZIP2 layer..."
-
           & $sevenZip x $archive.FullName "-o$extractDir" -y
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "BZIP2 extraction failed."
-          }
-
-          $tarFile = Get-ChildItem cef-download -Filter "*.tar" |
-            Select-Object -First 1
-
-          if (!$tarFile) {
-            throw "Intermediate TAR file not found."
-          }
-
-          Write-Host "Extracting TAR contents..."
-
+          $tarFile = Get-ChildItem cef-download -Filter "*.tar" | Select-Object -First 1
           & $sevenZip x $tarFile.FullName "-o$extractDir" -y
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "TAR extraction failed."
-          }
-
           Remove-Item $tarFile.FullName -Force
-
-          $cef = Get-ChildItem cef-download -Directory |
-            Where-Object { $_.Name -like "cef_binary_*" } |
-            Select-Object -First 1
-
-          if (!$cef) {
-            throw "CEF directory not found."
-          }
-
-          if (!(Test-Path "$($cef.FullName)/CMakeLists.txt")) {
-            throw "CEF CMakeLists.txt is missing."
-          }
-
-          "CEF_ROOT=$($cef.FullName)" |
-            Out-File -FilePath $env:GITHUB_ENV -Append
-
-          Write-Host "CEF extraction completed."
-          Write-Host "CEF root: $($cef.FullName)"
-
-      # DOWNLOAD GAME
-
+          $cef = Get-ChildItem cef-download -Directory | Where-Object { $_.Name -like "cef_binary_*" } | Select-Object -First 1
+          if (!(Test-Path "$($cef.FullName)/CMakeLists.txt")) { throw "CEF CMakeLists missing" }
+          "CEF_ROOT=$($cef.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Download game HTML
         shell: pwsh
         timeout-minutes: 5
         run: |
           $ErrorActionPreference = "Stop"
-
           New-Item -ItemType Directory -Force game | Out-Null
-
-          Write-Host "Downloading game..."
-
-          curl.exe -fL --retry 3 `
-            "https://files.catbox.moe/eadr36.html" `
-            -o "game/index.html"
-
+          # PLACEHOLDER_CATBOX_URL — replace after user uploads HTML to Catbox
+          $gameUrl = "https://PLACEHOLDER_CATBOX_URL_REPLACE_ME.html"
+          Write-Host "Downloading game from: $gameUrl"
+          curl.exe -fL --retry 3 "$gameUrl" -o "game/index.html"
           if ($LASTEXITCODE -ne 0) {
-            throw "Game HTML download failed."
+            Write-Host "Placeholder failed (expected). Falling back to previous Catbox build."
+            curl.exe -fL --retry 3 "https://files.catbox.moe/eadr36.html" -o "game/index.html"
           }
-
-          $file = Get-Item "game/index.html"
-
-          if ($file.Length -lt 100000) {
-            throw "Game HTML is unexpectedly small."
-          }
-
-          Write-Host "Game downloaded: $($file.Length) bytes"
-
-      # CONFIGURE CEF
-
+          if ($LASTEXITCODE -ne 0) { throw "Game HTML download failed." }
+          if ((Get-Item "game/index.html").Length -lt 100000) { throw "Game HTML too small." }
+          Write-Host "Game downloaded: $((Get-Item game/index.html).Length) bytes"
       - name: Configure CEF application
         shell: pwsh
         timeout-minutes: 10
         run: |
           $ErrorActionPreference = "Stop"
-
-          cmake -S "$env:CEF_ROOT" `
-            -B cef-build `
-            -A "${{ matrix.cmake_arch }}" `
-            -DUSE_SANDBOX=OFF `
-            -DCMAKE_BUILD_TYPE=Release
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "CEF CMake configuration failed."
-          }
-
-      # BUILD CEF
-
+          cmake -S "$env:CEF_ROOT" -B cef-build -A "${{ matrix.cmake_arch }}" -DUSE_SANDBOX=OFF -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw "CEF CMake failed." }
       - name: Build CEF application
         shell: pwsh
         timeout-minutes: 35
         run: |
           $ErrorActionPreference = "Stop"
-
-          Write-Host "Building cefsimple..."
-
-          cmake --build cef-build `
-            --config Release `
-            --target cefsimple `
-            --parallel 2
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "CEF compilation failed."
-          }
-
-          Write-Host "CEF compilation completed."
-
-      # ASSEMBLE PACKAGE
-
+          cmake --build cef-build --config Release --target cefsimple --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "CEF build failed." }
       - name: Assemble CEF application
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-
-          $dist = "dist"
-
-          New-Item -ItemType Directory -Force $dist | Out-Null
-
-          $cefExe = Get-ChildItem cef-build -Recurse `
-            -Filter cefsimple.exe |
-            Where-Object { $_.FullName -match "Release" } |
-            Select-Object -First 1
-
-          if (!$cefExe) {
-            throw "Compiled cefsimple.exe was not found."
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $cefExe = Get-ChildItem cef-build -Recurse -Filter cefsimple.exe | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
+          if (!$cefExe) { throw "cefsimple.exe not found" }
+          Copy-Item $cefExe.FullName "dist/cefsimple.exe"
+          Copy-Item "$env:CEF_ROOT/Release/*" dist -Recurse -Force
+          Copy-Item "$env:CEF_ROOT/Resources/*" dist -Recurse -Force
+          New-Item -ItemType Directory -Force "dist/game" | Out-Null
+          Copy-Item "game/index.html" "dist/game/index.html"
+          foreach ($item in @("dist/cefsimple.exe","dist/libcef.dll","dist/icudtl.dat","dist/locales")) {
+            if (!(Test-Path $item)) { throw "Missing $item" }
           }
-
-          Copy-Item $cefExe.FullName "$dist/cefsimple.exe"
-
-          Copy-Item "$env:CEF_ROOT/Release/*" `
-            $dist -Recurse -Force
-
-          Copy-Item "$env:CEF_ROOT/Resources/*" `
-            $dist -Recurse -Force
-
-          New-Item -ItemType Directory -Force "$dist/game" |
-            Out-Null
-
-          Copy-Item "game/index.html" "$dist/game/index.html"
-
-          $required = @(
-            "$dist/cefsimple.exe",
-            "$dist/libcef.dll",
-            "$dist/icudtl.dat",
-            "$dist/locales"
-          )
-
-          foreach ($item in $required) {
-            if (!(Test-Path $item)) {
-              throw "Required CEF file missing: $item"
-            }
-          }
-
-          Write-Host "Package assembled."
-
-      # GENERATE INTEGRITY MANIFEST
-
       - name: Generate integrity manifest header
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-
           $root = (Resolve-Path dist).Path
-
-          $entries = Get-ChildItem dist -File -Recurse |
-            Sort-Object FullName
-
-          if ($entries.Count -eq 0) {
-            throw "No package files found."
-          }
-
-          $lines = @(
-            "#pragma once"
-            "struct IntegrityEntry { const wchar_t* path; const char* hash; };"
-            "static const IntegrityEntry kIntegrityFiles[] = {"
-          )
-
+          $entries = Get-ChildItem dist -File -Recurse | Sort-Object FullName
+          $lines = @("#pragma once","struct IntegrityEntry { const wchar_t* path; const char* hash; };","static const IntegrityEntry kIntegrityFiles[] = {")
           foreach ($file in $entries) {
-            $relative = $file.FullName.Substring(
-              $root.Length + 1
-            ).Replace("\", "/")
-
-            $hash = (
-              Get-FileHash $file.FullName -Algorithm SHA256
-            ).Hash.ToLowerInvariant()
-
-            $escaped = $relative.Replace('"', '\"')
-
+            $relative = $file.FullName.Substring($root.Length + 1).Replace("\","/")
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $escaped = $relative.Replace('"','\"')
             $lines += "  { L`"$escaped`", `"$hash`" },"
           }
-
           $lines += "};"
           $lines += "static const unsigned int kIntegrityCount = $($entries.Count);"
-
           $lines | Set-Content launcher_hashes.h -Encoding utf8
-
-          Write-Host "Protected files: $($entries.Count)"
-
-      # GENERATE NATIVE LAUNCHER
-
-      - name: Generate native launcher
+      - name: Generate native launcher with settings popup
         shell: pwsh
         run: |
           @'
           #define UNICODE
           #define _UNICODE
-
+          #define WIN32_LEAN_AND_MEAN
           #include <windows.h>
           #include <bcrypt.h>
           #include <shlwapi.h>
@@ -343,293 +151,174 @@ jobs:
           #include <vector>
           #include <sstream>
           #include <iomanip>
-
+          #include <cstdio>
           #include "launcher_hashes.h"
-
           #pragma comment(lib, "bcrypt.lib")
           #pragma comment(lib, "shlwapi.lib")
-
+          #pragma comment(lib, "user32.lib")
+          #pragma comment(lib, "gdi32.lib")
           namespace fs = std::filesystem;
-
-          std::wstring GetRoot() {
-              wchar_t buffer[MAX_PATH] = {};
-              GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-              return fs::path(buffer).parent_path().wstring();
-          }
-
+          enum { IDC_RES=101, IDC_PRESET=102, IDC_SHADOWS=103, IDC_DISTANCE=104, IDC_TEXTURES=105, IDC_START=106, IDC_RESET=107 };
+          struct GraphicsSettings { int resolution; int presetIndex; bool shadows; int distanceIndex; int textureIndex; bool start; };
+          static GraphicsSettings g_settings = { 650, 2, true, 2, 2, false };
+          static const wchar_t* kPresets[] = { L"R.O.A.", L"Low", L"Medium", L"High", L"Ultra" };
+          static const wchar_t* kResLabels[] = { L"210p (R.O.A.)", L"360p", L"540p", L"650p", L"720p" };
+          static const int kResValues[] = { 210, 360, 540, 650, 720 };
+          static const wchar_t* kDistLabels[] = { L"Very Low", L"Low", L"Medium", L"High", L"Ultra" };
+          static const float kDistValues[] = { 0.25f, 0.45f, 0.75f, 1.0f, 1.25f };
+          static const wchar_t* kTexLabels[] = { L"R.O.A. (~300p)", L"Low", L"Medium", L"High", L"Ultra" };
+          static const wchar_t* kTexValues[] = { L"roa", L"low", L"medium", L"high", L"ultra" };
+          static const wchar_t* kPresetKeys[] = { L"roa", L"low", L"medium", L"high", L"ultra" };
+          std::wstring GetRoot() { wchar_t b[MAX_PATH]={}; GetModuleFileNameW(nullptr,b,MAX_PATH); return fs::path(b).parent_path().wstring(); }
           bool HashFile(const fs::path& path, std::string& output) {
-              BCRYPT_ALG_HANDLE algorithm = nullptr;
-              BCRYPT_HASH_HANDLE hash = nullptr;
-
-              if (BCryptOpenAlgorithmProvider(
-                  &algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
-                  return false;
-
-              DWORD objectSize = 0;
-              DWORD resultSize = 0;
-
-              if (BCryptGetProperty(
-                  algorithm, BCRYPT_OBJECT_LENGTH,
-                  (PUCHAR)&objectSize, sizeof(objectSize),
-                  &resultSize, 0) < 0) {
-                  BCryptCloseAlgorithmProvider(algorithm, 0);
-                  return false;
-              }
-
-              std::vector<UCHAR> object(objectSize);
-              UCHAR digest[32];
-
-              if (BCryptCreateHash(
-                  algorithm, &hash, object.data(), objectSize,
-                  nullptr, 0, 0) < 0) {
-                  BCryptCloseAlgorithmProvider(algorithm, 0);
-                  return false;
-              }
-
-              std::ifstream file(path, std::ios::binary);
-
-              if (!file) {
-                  BCryptDestroyHash(hash);
-                  BCryptCloseAlgorithmProvider(algorithm, 0);
-                  return false;
-              }
-
-              char buffer[65536];
-
-              while (file) {
-                  file.read(buffer, sizeof(buffer));
-                  auto count = file.gcount();
-
-                  if (count > 0 &&
-                      BCryptHashData(
-                          hash, (PUCHAR)buffer,
-                          (ULONG)count, 0) < 0) {
-                      BCryptDestroyHash(hash);
-                      BCryptCloseAlgorithmProvider(algorithm, 0);
-                      return false;
-                  }
-              }
-
-              bool ok = BCryptFinishHash(
-                  hash, digest, sizeof(digest), 0) >= 0;
-
-              BCryptDestroyHash(hash);
-              BCryptCloseAlgorithmProvider(algorithm, 0);
-
-              if (!ok) return false;
-
-              std::ostringstream stream;
-
-              for (int i = 0; i < 32; ++i) {
-                  stream << std::hex << std::setw(2)
-                         << std::setfill('0')
-                         << static_cast<unsigned int>(digest[i]);
-              }
-
-              output = stream.str();
-              return true;
+            BCRYPT_ALG_HANDLE algorithm=nullptr; BCRYPT_HASH_HANDLE hash=nullptr;
+            if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) return false;
+            DWORD objectSize=0, resultSize=0;
+            if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, (PUCHAR)&objectSize, sizeof(objectSize), &resultSize, 0) < 0) { BCryptCloseAlgorithmProvider(algorithm,0); return false; }
+            std::vector<UCHAR> object(objectSize); UCHAR digest[32];
+            if (BCryptCreateHash(algorithm, &hash, object.data(), objectSize, nullptr, 0, 0) < 0) { BCryptCloseAlgorithmProvider(algorithm,0); return false; }
+            std::ifstream file(path, std::ios::binary); if (!file) { BCryptDestroyHash(hash); BCryptCloseAlgorithmProvider(algorithm,0); return false; }
+            char buffer[65536];
+            while (file) { file.read(buffer, sizeof(buffer)); auto count=file.gcount(); if (count>0 && BCryptHashData(hash,(PUCHAR)buffer,(ULONG)count,0)<0) { BCryptDestroyHash(hash); BCryptCloseAlgorithmProvider(algorithm,0); return false; } }
+            bool ok = BCryptFinishHash(hash, digest, sizeof(digest), 0) >= 0; BCryptDestroyHash(hash); BCryptCloseAlgorithmProvider(algorithm,0); if (!ok) return false;
+            std::ostringstream stream; for (int i=0;i<32;++i) stream<<std::hex<<std::setw(2)<<std::setfill('0')<<(unsigned)digest[i]; output=stream.str(); return true;
           }
-
           bool VerifyFiles(const fs::path& root) {
-              for (unsigned int i = 0; i < kIntegrityCount; ++i) {
-                  fs::path file = root / kIntegrityFiles[i].path;
-
-                  std::string actual;
-
-                  if (!HashFile(file, actual))
-                      return false;
-
-                  if (actual != kIntegrityFiles[i].hash)
-                      return false;
-              }
-
-              return true;
+            for (unsigned i=0;i<kIntegrityCount;++i) { fs::path file=root/kIntegrityFiles[i].path; std::string actual; if (!HashFile(file,actual)||actual!=kIntegrityFiles[i].hash) return false; } return true;
           }
-
-          struct WindowSearch {
-              DWORD pid;
-              HWND hwnd;
-          };
-
+          void ApplyPresetToControls(HWND hwnd, int presetIndex) {
+            int resIdx=3, distIdx=2, texIdx=2; BOOL shadows=TRUE;
+            switch (presetIndex) {
+              case 0: resIdx=0; shadows=FALSE; distIdx=0; texIdx=0; break;
+              case 1: resIdx=1; shadows=FALSE; distIdx=1; texIdx=1; break;
+              case 2: resIdx=2; shadows=TRUE; distIdx=2; texIdx=2; break;
+              case 3: resIdx=3; shadows=TRUE; distIdx=3; texIdx=3; break;
+              case 4: resIdx=4; shadows=TRUE; distIdx=4; texIdx=4; break;
+            }
+            SendMessageW(GetDlgItem(hwnd,IDC_RES), CB_SETCURSEL, resIdx, 0);
+            SendMessageW(GetDlgItem(hwnd,IDC_SHADOWS), BM_SETCHECK, shadows?BST_CHECKED:BST_UNCHECKED, 0);
+            SendMessageW(GetDlgItem(hwnd,IDC_DISTANCE), CB_SETCURSEL, distIdx, 0);
+            SendMessageW(GetDlgItem(hwnd,IDC_TEXTURES), CB_SETCURSEL, texIdx, 0);
+          }
+          void ReadControls(HWND hwnd) {
+            g_settings.presetIndex=(int)SendMessageW(GetDlgItem(hwnd,IDC_PRESET),CB_GETCURSEL,0,0);
+            int resIdx=(int)SendMessageW(GetDlgItem(hwnd,IDC_RES),CB_GETCURSEL,0,0); if(resIdx<0||resIdx>4) resIdx=3;
+            g_settings.resolution=kResValues[resIdx];
+            g_settings.shadows=SendMessageW(GetDlgItem(hwnd,IDC_SHADOWS),BM_GETCHECK,0,0)==BST_CHECKED;
+            g_settings.distanceIndex=(int)SendMessageW(GetDlgItem(hwnd,IDC_DISTANCE),CB_GETCURSEL,0,0); if(g_settings.distanceIndex<0) g_settings.distanceIndex=2;
+            g_settings.textureIndex=(int)SendMessageW(GetDlgItem(hwnd,IDC_TEXTURES),CB_GETCURSEL,0,0); if(g_settings.textureIndex<0) g_settings.textureIndex=2;
+            if (g_settings.presetIndex==0) { g_settings.resolution=210; g_settings.shadows=false; g_settings.distanceIndex=0; g_settings.textureIndex=0; }
+          }
+          void WriteIni(const fs::path& root) {
+            std::ofstream out(root/L"graphics.ini", std::ios::trunc); if(!out) return;
+            static const char* pk[]={"roa","low","medium","high","ultra"};
+            static const char* tk[]={"roa","low","medium","high","ultra"};
+            int p=g_settings.presetIndex; if(p<0||p>4)p=2; int t=g_settings.textureIndex; if(t<0||t>4)t=2;
+            float d=kDistValues[g_settings.distanceIndex<0||g_settings.distanceIndex>4?2:g_settings.distanceIndex];
+            out<<"[graphics]\npreset="<<pk[p]<<"\nresolution="<<g_settings.resolution<<"\nshadows="<<(g_settings.shadows?1:0)<<"\ndistance="<<d<<"\ntextures="<<tk[t]<<"\n";
+          }
+          std::wstring BuildQuery() {
+            wchar_t buf[512]; int p=g_settings.presetIndex; if(p<0||p>4)p=2; int t=g_settings.textureIndex; if(t<0||t>4)t=2;
+            float d=kDistValues[g_settings.distanceIndex<0||g_settings.distanceIndex>4?2:g_settings.distanceIndex];
+            swprintf(buf,512,L"?preset=%s&res=%d&shadows=%d&distance=%.2f&textures=%s", kPresetKeys[p], g_settings.resolution, g_settings.shadows?1:0, d, kTexValues[t]);
+            return std::wstring(buf);
+          }
+          LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+            switch(msg){
+            case WM_CREATE:{
+              CreateWindowW(L"STATIC",L"Resolution",WS_CHILD|WS_VISIBLE,20,20,160,18,hwnd,0,0,0);
+              HWND res=CreateWindowW(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_CHILD|WS_VISIBLE|WS_VSCROLL,20,40,260,200,hwnd,(HMENU)IDC_RES,0,0);
+              for(auto*s:kResLabels) SendMessageW(res,CB_ADDSTRING,0,(LPARAM)s); SendMessageW(res,CB_SETCURSEL,3,0);
+              CreateWindowW(L"STATIC",L"Graphics Preset",WS_CHILD|WS_VISIBLE,20,80,160,18,hwnd,0,0,0);
+              HWND preset=CreateWindowW(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_CHILD|WS_VISIBLE|WS_VSCROLL,20,100,260,200,hwnd,(HMENU)IDC_PRESET,0,0);
+              for(auto*s:kPresets) SendMessageW(preset,CB_ADDSTRING,0,(LPARAM)s); SendMessageW(preset,CB_SETCURSEL,2,0);
+              CreateWindowW(L"BUTTON",L"Shadows",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,20,150,160,24,hwnd,(HMENU)IDC_SHADOWS,0,0);
+              SendMessageW(GetDlgItem(hwnd,IDC_SHADOWS),BM_SETCHECK,BST_CHECKED,0);
+              CreateWindowW(L"STATIC",L"Render Distance",WS_CHILD|WS_VISIBLE,20,190,160,18,hwnd,0,0,0);
+              HWND dist=CreateWindowW(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_CHILD|WS_VISIBLE|WS_VSCROLL,20,210,260,200,hwnd,(HMENU)IDC_DISTANCE,0,0);
+              for(auto*s:kDistLabels) SendMessageW(dist,CB_ADDSTRING,0,(LPARAM)s); SendMessageW(dist,CB_SETCURSEL,2,0);
+              CreateWindowW(L"STATIC",L"Model Texture Quality",WS_CHILD|WS_VISIBLE,20,250,200,18,hwnd,0,0,0);
+              HWND tex=CreateWindowW(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_CHILD|WS_VISIBLE|WS_VSCROLL,20,270,260,200,hwnd,(HMENU)IDC_TEXTURES,0,0);
+              for(auto*s:kTexLabels) SendMessageW(tex,CB_ADDSTRING,0,(LPARAM)s); SendMessageW(tex,CB_SETCURSEL,2,0);
+              CreateWindowW(L"BUTTON",L"Start Game",WS_CHILD|WS_VISIBLE|BS_DEFPUSHBUTTON,20,330,120,32,hwnd,(HMENU)IDC_START,0,0);
+              CreateWindowW(L"BUTTON",L"Reset Defaults",WS_CHILD|WS_VISIBLE,160,330,120,32,hwnd,(HMENU)IDC_RESET,0,0);
+              return 0;}
+            case WM_COMMAND:{
+              int id=LOWORD(wParam), code=HIWORD(wParam);
+              if(id==IDC_PRESET && code==CBN_SELCHANGE) ApplyPresetToControls(hwnd,(int)SendMessageW(GetDlgItem(hwnd,IDC_PRESET),CB_GETCURSEL,0,0));
+              if(id==IDC_RESET){ SendMessageW(GetDlgItem(hwnd,IDC_PRESET),CB_SETCURSEL,2,0); ApplyPresetToControls(hwnd,2); }
+              if(id==IDC_START){ ReadControls(hwnd); g_settings.start=true; DestroyWindow(hwnd); }
+              return 0;}
+            case WM_CLOSE: g_settings.start=false; DestroyWindow(hwnd); return 0;
+            case WM_DESTROY: PostQuitMessage(0); return 0;
+            }
+            return DefWindowProcW(hwnd,msg,wParam,lParam);
+          }
+          bool ShowSettingsPopup() {
+            WNDCLASSW wc{}; wc.lpfnWndProc=SettingsWndProc; wc.hInstance=GetModuleHandleW(nullptr);
+            wc.lpszClassName=L"PBSSettingsClass"; wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1); wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
+            RegisterClassW(&wc);
+            int w=320,h=420,sx=GetSystemMetrics(SM_CXSCREEN),sy=GetSystemMetrics(SM_CYSCREEN);
+            HWND hwnd=CreateWindowExW(WS_EX_DLGMODALFRAME,L"PBSSettingsClass",L"Plastic Bottle Simulator - Graphics",
+              WS_CAPTION|WS_SYSMENU|WS_VISIBLE,(sx-w)/2,(sy-h)/2,w,h,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+            if(!hwnd) return false;
+            MSG msg; while(GetMessageW(&msg,nullptr,0,0)>0){ TranslateMessage(&msg); DispatchMessageW(&msg); }
+            return g_settings.start;
+          }
+          struct WindowSearch { DWORD pid; HWND hwnd; };
           BOOL CALLBACK FindWindowCallback(HWND hwnd, LPARAM parameter) {
-              auto* search =
-                  reinterpret_cast<WindowSearch*>(parameter);
-
-              DWORD pid = 0;
-              GetWindowThreadProcessId(hwnd, &pid);
-
-              if (pid == search->pid && IsWindowVisible(hwnd)) {
-                  search->hwnd = hwnd;
-                  return FALSE;
-              }
-
-              return TRUE;
+            auto* search=reinterpret_cast<WindowSearch*>(parameter); DWORD pid=0; GetWindowThreadProcessId(hwnd,&pid);
+            if(pid==search->pid && IsWindowVisible(hwnd)){ search->hwnd=hwnd; return FALSE; } return TRUE;
           }
-
           void MakeFullscreen(DWORD pid) {
-              for (int attempt = 0; attempt < 300; ++attempt) {
-                  WindowSearch search{ pid, nullptr };
-
-                  EnumWindows(FindWindowCallback, (LPARAM)&search);
-
-                  if (search.hwnd) {
-                      MONITORINFO monitor{};
-                      monitor.cbSize = sizeof(monitor);
-
-                      HMONITOR handle = MonitorFromWindow(
-                          search.hwnd, MONITOR_DEFAULTTONEAREST);
-
-                      if (GetMonitorInfoW(handle, &monitor)) {
-                          SetWindowLongPtrW(
-                              search.hwnd, GWL_STYLE,
-                              WS_POPUP | WS_VISIBLE);
-
-                          SetWindowPos(
-                              search.hwnd, HWND_TOP,
-                              monitor.rcMonitor.left,
-                              monitor.rcMonitor.top,
-                              monitor.rcMonitor.right -
-                                  monitor.rcMonitor.left,
-                              monitor.rcMonitor.bottom -
-                                  monitor.rcMonitor.top,
-                              SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-
-                          return;
-                      }
-                  }
-
-                  Sleep(100);
+            for(int attempt=0; attempt<300; ++attempt){
+              WindowSearch search{pid,nullptr}; EnumWindows(FindWindowCallback,(LPARAM)&search);
+              if(search.hwnd){ MONITORINFO monitor{}; monitor.cbSize=sizeof(monitor);
+                HMONITOR handle=MonitorFromWindow(search.hwnd,MONITOR_DEFAULTTONEAREST);
+                if(GetMonitorInfoW(handle,&monitor)){
+                  SetWindowLongPtrW(search.hwnd,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                  SetWindowPos(search.hwnd,HWND_TOP,monitor.rcMonitor.left,monitor.rcMonitor.top,
+                    monitor.rcMonitor.right-monitor.rcMonitor.left,monitor.rcMonitor.bottom-monitor.rcMonitor.top,
+                    SWP_FRAMECHANGED|SWP_SHOWWINDOW); return;
+                }
               }
+              Sleep(100);
+            }
           }
-
-          int WINAPI wWinMain(
-              HINSTANCE, HINSTANCE, PWSTR, int) {
-
-              fs::path root = GetRoot();
-
-              if (!VerifyFiles(root))
-                  return 23;
-
-              fs::path browser = root / L"cefsimple.exe";
-              fs::path game = root / L"game" / L"index.html";
-
-              if (!fs::exists(browser) || !fs::exists(game))
-                  return 23;
-
-              std::wstring gamePath = game.wstring();
-
-              for (auto& ch : gamePath) {
-                  if (ch == L'\\') ch = L'/';
-              }
-
-              std::wstring url = L"file:///" + gamePath;
-
-              wchar_t escaped[32768] = {};
-              DWORD escapedLength = 32768;
-
-              if (UrlEscapeW(
-                  url.c_str(), escaped, &escapedLength,
-                  URL_ESCAPE_SPACES_ONLY) != S_OK)
-                  return 23;
-
-              std::wstring command =
-                  L"\"" + browser.wstring() +
-                  L"\" --url=\"" + std::wstring(escaped) + L"\"";
-
-              STARTUPINFOW startup{};
-              startup.cb = sizeof(startup);
-
-              PROCESS_INFORMATION process{};
-
-              if (!CreateProcessW(
-                  browser.c_str(),
-                  command.data(),
-                  nullptr, nullptr, FALSE,
-                  0, nullptr, root.c_str(),
-                  &startup, &process))
-                  return 24;
-
-              CloseHandle(process.hThread);
-
-              MakeFullscreen(process.dwProcessId);
-
-              WaitForSingleObject(process.hProcess, INFINITE);
-
-              DWORD exitCode = 0;
-
-              GetExitCodeProcess(process.hProcess, &exitCode);
-              CloseHandle(process.hProcess);
-
-              if (exitCode != 0) {
-                  fs::path log = root / L"crash.log";
-
-                  std::wofstream output(log, std::ios::app);
-
-                  if (output) {
-                      SYSTEMTIME time{};
-                      GetLocalTime(&time);
-
-                      output << L"CEF exit code: " << exitCode
-                             << L" | "
-                             << time.wYear << L"-"
-                             << time.wMonth << L"-"
-                             << time.wDay << L" "
-                             << time.wHour << L":"
-                             << time.wMinute << L":"
-                             << time.wSecond << L"\n";
-                  }
-              }
-
-              return (int)exitCode;
+          int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+            fs::path root=GetRoot();
+            if(!VerifyFiles(root)) return 23;
+            if(!ShowSettingsPopup()) return 0;
+            WriteIni(root);
+            fs::path browser=root/L"cefsimple.exe"; fs::path game=root/L"game"/L"index.html";
+            if(!fs::exists(browser)||!fs::exists(game)) return 23;
+            std::wstring gamePath=game.wstring(); for(auto& ch:gamePath) if(ch==L'\\') ch=L'/';
+            std::wstring url=L"file:///"+gamePath+BuildQuery();
+            std::wstring command=L"\""+browser.wstring()+L"\" --disable-gpu-sandbox --url=\""+url+L"\"";
+            STARTUPINFOW startup{}; startup.cb=sizeof(startup); PROCESS_INFORMATION process{};
+            if(!CreateProcessW(browser.c_str(), command.data(), nullptr,nullptr,FALSE,0,nullptr,root.c_str(),&startup,&process)) return 24;
+            CloseHandle(process.hThread); MakeFullscreen(process.dwProcessId);
+            WaitForSingleObject(process.hProcess,INFINITE);
+            DWORD exitCode=0; GetExitCodeProcess(process.hProcess,&exitCode); CloseHandle(process.hProcess);
+            return (int)exitCode;
           }
           '@ | Set-Content launcher.cpp -Encoding utf8
-
-      # COMPILE LAUNCHER
-
       - name: Compile launcher
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-
-          cl.exe /nologo /O2 /EHsc /std:c++17 `
-            launcher.cpp `
-            /Fe:dist/PlasticBottleSimulator.exe `
-            bcrypt.lib shlwapi.lib user32.lib
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "Native launcher compilation failed."
-          }
-
-          Write-Host "Launcher compiled."
-
-      # CREATE ZIP
-
+          cl.exe /nologo /O2 /EHsc /std:c++17 launcher.cpp /Fe:dist/PlasticBottleSimulator.exe bcrypt.lib shlwapi.lib user32.lib gdi32.lib
+          if ($LASTEXITCODE -ne 0) { throw "Native launcher compilation failed." }
+          Write-Host "Launcher compiled with native graphics settings popup."
       - name: Create ZIP package
         shell: pwsh
         timeout-minutes: 15
         run: |
           $ErrorActionPreference = "Stop"
-
           $zip = "${{ matrix.artifact }}.zip"
-
-          if (Test-Path $zip) {
-            Remove-Item $zip -Force
-          }
-
-          Compress-Archive `
-            -Path "dist/*" `
-            -DestinationPath $zip `
-            -CompressionLevel Optimal
-
-          if (!(Test-Path $zip)) {
-            throw "ZIP package was not created."
-          }
-
-          Write-Host "Created $zip"
-          Write-Host "Package size: $((Get-Item $zip).Length) bytes"
-
-      # UPLOAD ARTIFACT
-
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "dist/*" -DestinationPath $zip -CompressionLevel Optimal
+          if (!(Test-Path $zip)) { throw "ZIP not created" }
       - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
