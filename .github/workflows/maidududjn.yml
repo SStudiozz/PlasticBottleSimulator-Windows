@@ -111,6 +111,23 @@ jobs:
           Copy-Item "$env:CEF_ROOT/Resources/*" dist -Recurse -Force
           New-Item -ItemType Directory -Force "dist/game" | Out-Null
           Copy-Item "game/index.html" "dist/game/index.html"
+          @"
+          Plastic Bottle Simulator - Winlator CEF notes
+          =============================================
+          Game HTML is UNCHANGED.
+
+          CEF is launched with GPU + mouse flags tuned for Wine/Winlator/VirGL.
+
+          To verify hardware vs software WebGL:
+          1. Check cef_debug.log next to the EXE after a run.
+          2. Look for GL_RENDERER / WebGL / SwiftShader / ANGLE / Mali / VirGL.
+          3. If you see SwiftShader or software, GPU acceleration failed.
+
+          Winlator container tips:
+          - Graphics Driver: VirGL (or Turnip if available)
+          - DX Wrapper: WineD3D (CEF is GL-primary)
+          - Max CPU cores for the container
+          "@ | Set-Content "dist/WINLATOR_CEF_NOTES.txt" -Encoding utf8
           foreach ($item in @("dist/cefsimple.exe","dist/libcef.dll","dist/icudtl.dat","dist/locales")) {
             if (!(Test-Path $item)) { throw "Missing $item" }
           }
@@ -265,16 +282,30 @@ jobs:
             auto* search=reinterpret_cast<WindowSearch*>(parameter); DWORD pid=0; GetWindowThreadProcessId(hwnd,&pid);
             if(pid==search->pid && IsWindowVisible(hwnd)){ search->hwnd=hwnd; return FALSE; } return TRUE;
           }
-          void MakeFullscreen(DWORD pid) {
+          HWND FindProcessMainWindow(DWORD pid) {
+            WindowSearch search{pid,nullptr};
+            EnumWindows(FindWindowCallback,(LPARAM)&search);
+            return search.hwnd;
+          }
+          void MakeFullscreenAndCaptureMouse(DWORD pid) {
             for(int attempt=0; attempt<300; ++attempt){
-              WindowSearch search{pid,nullptr}; EnumWindows(FindWindowCallback,(LPARAM)&search);
-              if(search.hwnd){ MONITORINFO monitor{}; monitor.cbSize=sizeof(monitor);
-                HMONITOR handle=MonitorFromWindow(search.hwnd,MONITOR_DEFAULTTONEAREST);
+              HWND hwnd = FindProcessMainWindow(pid);
+              if(hwnd){
+                MONITORINFO monitor{}; monitor.cbSize=sizeof(monitor);
+                HMONITOR handle=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
                 if(GetMonitorInfoW(handle,&monitor)){
-                  SetWindowLongPtrW(search.hwnd,GWL_STYLE,WS_POPUP|WS_VISIBLE);
-                  SetWindowPos(search.hwnd,HWND_TOP,monitor.rcMonitor.left,monitor.rcMonitor.top,
+                  SetWindowLongPtrW(hwnd,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+                  SetWindowPos(hwnd,HWND_TOP,monitor.rcMonitor.left,monitor.rcMonitor.top,
                     monitor.rcMonitor.right-monitor.rcMonitor.left,monitor.rcMonitor.bottom-monitor.rcMonitor.top,
-                    SWP_FRAMECHANGED|SWP_SHOWWINDOW); return;
+                    SWP_FRAMECHANGED|SWP_SHOWWINDOW);
+                  RECT client{}; GetClientRect(hwnd, &client);
+                  POINT tl{client.left, client.top}; POINT br{client.right, client.bottom};
+                  ClientToScreen(hwnd, &tl); ClientToScreen(hwnd, &br);
+                  RECT clip{tl.x, tl.y, br.x, br.y};
+                  ClipCursor(&clip);
+                  ShowCursor(FALSE);
+                  SetForegroundWindow(hwnd); SetFocus(hwnd);
+                  return;
                 }
               }
               Sleep(100);
@@ -289,11 +320,40 @@ jobs:
             if(!fs::exists(browser)||!fs::exists(game)) return 23;
             std::wstring gamePath=game.wstring(); for(auto& ch:gamePath) if(ch==L'\\') ch=L'/';
             std::wstring url=L"file:///"+gamePath+BuildQuery();
-            std::wstring command=L"\""+browser.wstring()+L"\" --disable-gpu-sandbox --url=\""+url+L"\"";
+            std::wstring logPath = (root / L"cef_debug.log").wstring();
+            std::wstring command =
+              L"\"" + browser.wstring() + L"\""
+              L" --no-sandbox"
+              L" --disable-gpu-sandbox"
+              L" --in-process-gpu"
+              L" --ignore-gpu-blocklist"
+              L" --enable-gpu"
+              L" --enable-gpu-rasterization"
+              L" --enable-zero-copy"
+              L" --disable-software-rasterizer"
+              L" --use-angle=gl"
+              L" --use-gl=angle"
+              L" --enable-webgl"
+              L" --enable-webgl2"
+              L" --disable-vulkan"
+              L" --disable-features=Vulkan,UseSkiaRenderer"
+              L" --enable-features=SharedArrayBuffer"
+              L" --autoplay-policy=no-user-gesture-required"
+              L" --disable-background-timer-throttling"
+              L" --disable-renderer-backgrounding"
+              L" --disable-backgrounding-occluded-windows"
+              L" --disable-dev-shm-usage"
+              L" --enable-logging=stderr"
+              L" --v=1"
+              L" --log-file=\"" + logPath + L"\""
+              L" --url=\"" + url + L"\"";
             STARTUPINFOW startup{}; startup.cb=sizeof(startup); PROCESS_INFORMATION process{};
             if(!CreateProcessW(browser.c_str(), command.data(), nullptr,nullptr,FALSE,0,nullptr,root.c_str(),&startup,&process)) return 24;
-            CloseHandle(process.hThread); MakeFullscreen(process.dwProcessId);
+            CloseHandle(process.hThread);
+            MakeFullscreenAndCaptureMouse(process.dwProcessId);
             WaitForSingleObject(process.hProcess,INFINITE);
+            ClipCursor(nullptr);
+            while (ShowCursor(TRUE) < 0) {}
             DWORD exitCode=0; GetExitCodeProcess(process.hProcess,&exitCode); CloseHandle(process.hProcess);
             return (int)exitCode;
           }
@@ -304,7 +364,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           cl.exe /nologo /O2 /EHsc /std:c++17 launcher.cpp /Fe:dist/PlasticBottleSimulator.exe bcrypt.lib shlwapi.lib user32.lib gdi32.lib
           if ($LASTEXITCODE -ne 0) { throw "Native launcher compilation failed." }
-          Write-Host "Launcher compiled with native graphics settings popup."
+          Write-Host "Launcher compiled (Winlator GPU flags + native mouse clip)."
       - name: Create ZIP package
         shell: pwsh
         timeout-minutes: 15
