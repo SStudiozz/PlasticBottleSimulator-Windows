@@ -112,20 +112,19 @@ jobs:
           New-Item -ItemType Directory -Force "dist/game" | Out-Null
           Copy-Item "game/index.html" "dist/game/index.html"
           @"
-          Plastic Bottle Simulator - Winlator CEF notes
-          =============================================
-          Game HTML is UNCHANGED.
+          Plastic Bottle Simulator - Windows CEF GPU notes
+          ================================================
+          Target: real Windows PCs with a GPU.
 
-          CEF prefers GPU (ANGLE/GL) but ALLOWS software SwiftShader fallback
-          when VirGL/Mali hardware WebGL is unavailable.
+          CEF is launched with ANGLE + D3D11 (hardware WebGL).
+          SwiftShader software path is disabled.
 
-          Check cef_debug.log for GL_RENDERER / SwiftShader / ANGLE / VirGL.
+          After a run, check cef_debug.log for:
+            GL_RENDERER / ANGLE / Direct3D11 / D3D11
+          You should NOT see SwiftShader.
 
-          Winlator tips:
-          - Try VirGL, then Turnip, then WineD3D
-          - Use R.O.A. preset if performance is poor on software path
-          - Max CPU cores for the container
-          "@ | Set-Content "dist/WINLATOR_CEF_NOTES.txt" -Encoding utf8
+          Requires: Windows 7+ with working GPU drivers.
+          "@ | Set-Content "dist/WINDOWS_CEF_GPU_NOTES.txt" -Encoding utf8
           foreach ($item in @("dist/cefsimple.exe","dist/libcef.dll","dist/icudtl.dat","dist/locales")) {
             if (!(Test-Path $item)) { throw "Missing $item" }
           }
@@ -319,19 +318,18 @@ jobs:
             std::wstring gamePath=game.wstring(); for(auto& ch:gamePath) if(ch==L'\\') ch=L'/';
             std::wstring url=L"file:///"+gamePath+BuildQuery();
             std::wstring logPath = (root / L"cef_debug.log").wstring();
-            // Prefer ANGLE+GL (VirGL). Do NOT block software rasterizer so SwiftShader can fall back on Mali/Wine.
+            // Real Windows hardware GPU: ANGLE + Direct3D 11. Block SwiftShader.
             std::wstring command =
               L"\"" + browser.wstring() + L"\""
               L" --no-sandbox"
               L" --disable-gpu-sandbox"
-              L" --in-process-gpu"
               L" --ignore-gpu-blocklist"
               L" --enable-gpu"
               L" --enable-gpu-rasterization"
               L" --enable-zero-copy"
-              L" --use-angle=gl"
+              L" --disable-software-rasterizer"
+              L" --use-angle=d3d11"
               L" --use-gl=angle"
-              L" --enable-unsafe-swiftshader"
               L" --enable-webgl"
               L" --enable-webgl2"
               L" --disable-vulkan"
@@ -363,7 +361,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           cl.exe /nologo /O2 /EHsc /std:c++17 launcher.cpp /Fe:dist/PlasticBottleSimulator.exe bcrypt.lib shlwapi.lib user32.lib gdi32.lib
           if ($LASTEXITCODE -ne 0) { throw "Native launcher compilation failed." }
-          Write-Host "Launcher compiled (GPU prefer + software WebGL fallback)."
+          Write-Host "Launcher compiled (ANGLE D3D11 hardware GPU)."
       - name: Create ZIP package
         shell: pwsh
         timeout-minutes: 15
