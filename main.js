@@ -1,7 +1,28 @@
-const { app, BrowserWindow, clipboard, globalShortcut, ipcMain, screen, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+
+// This runs before Electron is required. It is intentionally independent of
+// the renderer, WebGL, Three.js, and app.getPath(), so failures during the
+// earliest Electron/bootstrap phase still leave evidence under %TEMP%.
+const bootstrapStarted = new Date().toISOString();
+const bootstrapLines = [
+  'Plastic Bottle Simulator bootstrap log',
+  `Started: ${bootstrapStarted}`,
+  `Node: ${process.version}`,
+  `Platform: ${process.platform} ${process.arch}`,
+  `Arguments: ${process.argv.join(' ')}`
+];
+function writeBootstrapLog(line) {
+  bootstrapLines.push(`${new Date().toISOString()} ${line}`);
+  try {
+    fs.writeFileSync(path.join(os.tmpdir(), 'PlasticBottleSimulator_bootstrap.log'), `${bootstrapLines.join('\n')}\n`, 'utf8');
+  } catch (_) { /* The app must continue if the diagnostic path is unavailable. */ }
+}
+writeBootstrapLog('main.js entered before Electron initialization');
+
+const { app, BrowserWindow, clipboard, globalShortcut, ipcMain, screen, shell } = require('electron');
+writeBootstrapLog('Electron module loaded');
 
 const softwareMode = process.argv.includes('--pbs-software');
 if (softwareMode) {

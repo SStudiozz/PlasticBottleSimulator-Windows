@@ -111,3 +111,38 @@ jobs:
           path: dist-${{ matrix.architecture }}/*.exe
           if-no-files-found: error
           retention-days: 30
+
+      - name: Build unpacked fallback package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $arch = "${{ matrix.architecture }}"
+          npx electron-builder `
+            --win dir `
+            --${arch} `
+            --config.extraMetadata.main=main.js `
+            --config.directories.output=app-${arch}
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Unpacked Electron build failed for $arch."
+          }
+
+          $appDir = Get-ChildItem "app-$arch" -Directory | Select-Object -First 1
+          if (!$appDir) {
+            throw "No unpacked application directory was generated for $arch."
+          }
+
+          $zip = "PlasticBottleSimulator-${arch}-folder.zip"
+          Compress-Archive -Path "$($appDir.FullName)\*" -DestinationPath $zip -Force
+          if ((Get-Item $zip).Length -lt 10MB) {
+            throw "Fallback ZIP is unexpectedly small."
+          }
+
+      - name: Upload unpacked fallback package
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlasticBottleSimulator-${{ matrix.architecture }}-folder
+          path: PlasticBottleSimulator-${{ matrix.architecture }}-folder.zip
+          if-no-files-found: error
+          retention-days: 30
