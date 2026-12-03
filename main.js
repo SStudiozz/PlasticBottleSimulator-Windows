@@ -17,6 +17,7 @@ let mainWindow = null;
 let errorWindow = null;
 let isShowingError = false;
 let lastReport = '';
+let startupWatchdog = null;
 const diagnostic = {
   startedAt: new Date().toISOString(),
   stages: [],
@@ -44,6 +45,10 @@ function markStage(stage) {
   diagnostic.lastSuccessfulStage = stage;
   if (diagnostic.stages.length > 100) diagnostic.stages.shift();
   record('stage', stage);
+  if (stage === 'First successful rendered frame' && startupWatchdog) {
+    clearTimeout(startupWatchdog);
+    startupWatchdog = null;
+  }
 }
 
 async function refreshGpuInfo() {
@@ -180,8 +185,14 @@ function createWindow() {
     diagnostic.rendererExit = { reason: 'crashed' };
     showError({ stage: 'Renderer process', errorType: 'RendererCrashed', message: 'Electron renderer process crashed.', cause: 'Cause unknown' });
   });
-  wc.on('unresponsive', () => record('renderer-unresponsive', 'Renderer became unresponsive'));
-  mainWindow.on('unresponsive', () => record('window-unresponsive', 'BrowserWindow became unresponsive'));
+  wc.on('unresponsive', () => {
+    record('renderer-unresponsive', 'Renderer became unresponsive');
+    showError({ stage: 'Renderer responsiveness', errorType: 'RendererUnresponsive', message: 'Electron renderer became unresponsive.', cause: 'Cause unknown' });
+  });
+  mainWindow.on('unresponsive', () => {
+    record('window-unresponsive', 'BrowserWindow became unresponsive');
+    showError({ stage: 'Renderer responsiveness', errorType: 'WindowUnresponsive', message: 'Electron window became unresponsive.', cause: 'Cause unknown' });
+  });
   mainWindow.once('ready-to-show', () => { markStage('Window ready to show'); mainWindow.setFullScreen(true); mainWindow.show(); mainWindow.focus(); });
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape') { if (mainWindow.isFullScreen()) mainWindow.setFullScreen(false); else app.quit(); }
@@ -189,7 +200,14 @@ function createWindow() {
     if (input.type === 'keyDown' && input.key === 'F11') mainWindow.setFullScreen(!mainWindow.isFullScreen());
   });
   mainWindow.on('closed', () => { mainWindow = null; });
-  try { mainWindow.loadFile(gamePath()); } catch (error) { showError({ stage: 'HTML loading', errorType: error.name, message: error.message, stack: error.stack }); }
+  try {
+    mainWindow.loadFile(gamePath());
+    startupWatchdog = setTimeout(() => {
+      if (!isShowingError && diagnostic.lastSuccessfulStage !== 'First successful rendered frame') {
+        showError({ stage: diagnostic.lastSuccessfulStage || 'JavaScript initialization', errorType: 'StartupTimeout', message: 'The simulator did not reach its first successful rendered frame within 15 seconds.', cause: 'Cause unknown', recoveryAttempted: false, recoveryResult: 'Not attempted', canContinue: false });
+      }
+    }, 15000);
+  } catch (error) { showError({ stage: 'HTML loading', errorType: error.name, message: error.message, stack: error.stack }); }
 }
 
 ipcMain.handle('pbs-stage', (_event, stage) => { markStage(stage); return true; });

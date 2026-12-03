@@ -5,14 +5,16 @@ const path = require('path');
 const file = process.argv[2];
 if (!file) throw new Error('Usage: node scripts/inject-diagnostics.js <html-file>');
 let html = fs.readFileSync(file, 'utf8');
+const diagnosticsPath = path.join(__dirname, '..', 'assets', 'diagnostics.js');
+const diagnosticsSource = fs.readFileSync(diagnosticsPath, 'utf8').replace(/<\/script/gi, '<\\/script');
 if (!html.includes('id="c"')) throw new Error('Simulator canvas marker was not found');
 if (!html.includes('function init()')) throw new Error('Simulator init marker was not found');
 if (!html.includes('renderer = new THREE.WebGLRenderer({ canvas, ...contextAttributes });')) throw new Error('WebGL renderer marker was not found');
 if (!html.includes('renderer.render(scene, camera);')) throw new Error('Render-loop marker was not found');
 
-if (!html.includes('src="diagnostics.js"')) {
+if (!html.includes('pbsDiagnosticsRuntime')) {
   if (!html.includes('<head>')) throw new Error('HTML head marker was not found');
-  html = html.replace('<head>', '<head><script src="diagnostics.js"></script>', 1);
+  html = html.replace('<head>', `<head><script>${diagnosticsSource}</script>`, 1);
 }
 html = html.replace(
   'function init() {',
