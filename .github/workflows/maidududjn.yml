@@ -79,14 +79,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force game | Out-Null
-          # PLACEHOLDER_CATBOX_URL — replace after user uploads HTML to Catbox
-          $gameUrl = "https://PLACEHOLDER_CATBOX_URL_REPLACE_ME.html"
+          $gameUrl = "https://files.catbox.moe/b4364s.html"
           Write-Host "Downloading game from: $gameUrl"
           curl.exe -fL --retry 3 "$gameUrl" -o "game/index.html"
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "Placeholder failed (expected). Falling back to previous Catbox build."
-            curl.exe -fL --retry 3 "https://files.catbox.moe/eadr36.html" -o "game/index.html"
-          }
           if ($LASTEXITCODE -ne 0) { throw "Game HTML download failed." }
           if ((Get-Item "game/index.html").Length -lt 100000) { throw "Game HTML too small." }
           Write-Host "Game downloaded: $((Get-Item game/index.html).Length) bytes"
