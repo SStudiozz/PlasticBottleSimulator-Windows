@@ -1,4 +1,3 @@
-
 name: Plastic Bottle Simulator - CEF Windows
 
 on:
@@ -6,7 +5,7 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/build-windows.yml"
+      - ".github/workflows/main.yml"
       - "assets/**"
       - "game/**"
       - "**.html"
@@ -28,6 +27,7 @@ jobs:
             cmake_arch: Win32
             msvc_arch: x86
             artifact: PlasticBottleSimulator-Windows-x86
+
           - name: Windows x64
             cef_arch: windows64
             cmake_arch: x64
@@ -43,22 +43,33 @@ jobs:
         with:
           arch: ${{ matrix.msvc_arch }}
 
-      - name: Install build tools
+      - name: Check build tools
         shell: pwsh
         run: |
           cmake --version
           cl 2>&1 | Select-Object -First 3
+          tar --version
+
+      # -------------------------------
+      # DOWNLOAD CEF
+      # -------------------------------
 
       - name: Download CEF 109
         shell: pwsh
+        timeout-minutes: 10
         run: |
+          $ErrorActionPreference = "Stop"
+
           $version = "109.1.18+gf1c41e4+chromium-109.0.5414.120"
           $archive = "cef_binary_${version}_${{ matrix.cef_arch }}.tar.bz2"
           $url = "https://cef-builds.spotifycdn.com/$archive"
 
           New-Item -ItemType Directory -Force cef-download | Out-Null
 
-          curl.exe -L --fail --retry 3 `
+          Write-Host "Downloading CEF 109..."
+          Write-Host "Architecture: ${{ matrix.cef_arch }}"
+
+          curl.exe -fL --retry 3 --retry-delay 2 `
             "$url" `
             -o "cef-download/$archive"
 
@@ -66,25 +77,74 @@ jobs:
             throw "CEF download failed."
           }
 
-          tar -xjf "cef-download/$archive" -C cef-download
+          $download = Get-Item "cef-download/$archive"
+
+          if ($download.Length -lt 10000000) {
+            throw "CEF archive is unexpectedly small."
+          }
+
+          Write-Host "CEF download completed."
+          Write-Host "Archive size: $($download.Length) bytes"
+
+      # -------------------------------
+      # EXTRACT CEF
+      # -------------------------------
+
+      - name: Extract CEF 109
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $archive = Get-ChildItem cef-download -Filter "*.tar.bz2" |
+            Select-Object -First 1
+
+          if (!$archive) {
+            throw "CEF archive not found."
+          }
+
+          Write-Host "Starting CEF extraction..."
+          Write-Host "Extraction progress will appear below."
+
+          tar.exe -xjvf $archive.FullName -C cef-download
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "CEF extraction failed."
+          }
 
           $cef = Get-ChildItem cef-download -Directory |
             Where-Object { $_.Name -like "cef_binary_*" } |
             Select-Object -First 1
 
           if (!$cef) {
-            throw "Extracted CEF directory not found."
+            throw "CEF directory not found after extraction."
           }
+
+          if (!(Test-Path "$($cef.FullName)/CMakeLists.txt")) {
+            throw "CEF CMakeLists.txt is missing."
+          }
+
+          Write-Host "CEF extraction completed."
+          Write-Host "CEF root: $($cef.FullName)"
 
           "CEF_ROOT=$($cef.FullName)" |
             Out-File -FilePath $env:GITHUB_ENV -Append
 
+      # -------------------------------
+      # DOWNLOAD GAME
+      # -------------------------------
+
       - name: Download game HTML
         shell: pwsh
+        timeout-minutes: 5
         run: |
+          $ErrorActionPreference = "Stop"
+
           New-Item -ItemType Directory -Force game | Out-Null
 
-          curl.exe -L --fail --retry 3 `
+          Write-Host "Downloading Plastic Bottle Simulator..."
+
+          curl.exe -fL --retry 3 `
             "https://files.catbox.moe/eadr36.html" `
             -o "game/index.html"
 
@@ -98,11 +158,20 @@ jobs:
             throw "Game HTML is unexpectedly small."
           }
 
-          Write-Host "Game HTML: $($file.Length) bytes"
+          Write-Host "Game HTML downloaded: $($file.Length) bytes"
 
-      - name: Build CEF sample application
+      # -------------------------------
+      # BUILD CEF SAMPLE
+      # -------------------------------
+
+      - name: Configure CEF application
         shell: pwsh
+        timeout-minutes: 10
         run: |
+          $ErrorActionPreference = "Stop"
+
+          Write-Host "Configuring CEF with CMake..."
+
           cmake -S "$env:CEF_ROOT" `
             -B cef-build `
             -A "${{ matrix.cmake_arch }}" `
@@ -113,6 +182,14 @@ jobs:
             throw "CEF CMake configuration failed."
           }
 
+      - name: Build CEF application
+        shell: pwsh
+        timeout-minutes: 35
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          Write-Host "Building cefsimple..."
+
           cmake --build cef-build `
             --config Release `
             --target cefsimple `
@@ -122,10 +199,19 @@ jobs:
             throw "CEF application compilation failed."
           }
 
+          Write-Host "CEF compilation completed."
+
+      # -------------------------------
+      # ASSEMBLE PACKAGE
+      # -------------------------------
+
       - name: Assemble CEF application
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+
           $dist = "dist"
+
           New-Item -ItemType Directory -Force $dist | Out-Null
 
           $cefExe = Get-ChildItem cef-build -Recurse `
@@ -139,35 +225,47 @@ jobs:
 
           Copy-Item $cefExe.FullName "$dist/cefsimple.exe"
 
-          # CEF runtime DLLs.
+          Write-Host "Copying CEF runtime files..."
+
           Copy-Item "$env:CEF_ROOT/Release/*" `
             $dist -Recurse -Force
 
-          # CEF resources and locale files.
           Copy-Item "$env:CEF_ROOT/Resources/*" `
             $dist -Recurse -Force
 
-          # Local game.
+          Write-Host "Copying game..."
+
           New-Item -ItemType Directory -Force "$dist/game" |
             Out-Null
 
           Copy-Item "game/index.html" "$dist/game/index.html"
 
-          if (!(Test-Path "$dist/libcef.dll")) {
-            throw "libcef.dll is missing from the package."
+          $required = @(
+            "$dist/cefsimple.exe",
+            "$dist/libcef.dll",
+            "$dist/icudtl.dat",
+            "$dist/locales"
+          )
+
+          foreach ($item in $required) {
+            if (!(Test-Path $item)) {
+              throw "Required CEF file missing: $item"
+            }
           }
 
-          if (!(Test-Path "$dist/icudtl.dat")) {
-            throw "icudtl.dat is missing from the package."
-          }
+          Write-Host "CEF package assembled."
 
-          if (!(Test-Path "$dist/locales")) {
-            throw "CEF locales directory is missing."
-          }
+      # -------------------------------
+      # GENERATE HASH MANIFEST
+      # -------------------------------
 
       - name: Generate integrity manifest header
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+
+          $root = (Resolve-Path dist).Path
+
           $entries = Get-ChildItem dist -File -Recurse |
             Sort-Object FullName
 
@@ -175,17 +273,20 @@ jobs:
             throw "No package files found."
           }
 
-          $lines = @()
-          $lines += "#pragma once"
-          $lines += "struct IntegrityEntry { const wchar_t* path; const char* hash; };"
-          $lines += "static const IntegrityEntry kIntegrityFiles[] = {"
+          $lines = @(
+            "#pragma once"
+            "struct IntegrityEntry { const wchar_t* path; const char* hash; };"
+            "static const IntegrityEntry kIntegrityFiles[] = {"
+          )
 
           foreach ($file in $entries) {
             $relative = $file.FullName.Substring(
-              (Resolve-Path dist).Path.Length + 1
+              $root.Length + 1
             ).Replace("\", "/")
 
-            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+            $hash = (
+              Get-FileHash $file.FullName -Algorithm SHA256
+            ).Hash.ToLowerInvariant()
 
             $escaped = $relative.Replace('"', '\"')
 
@@ -199,6 +300,10 @@ jobs:
 
           Write-Host "Protected files: $($entries.Count)"
 
+      # -------------------------------
+      # GENERATE NATIVE LAUNCHER
+      # -------------------------------
+
       - name: Generate native launcher
         shell: pwsh
         run: |
@@ -209,7 +314,6 @@ jobs:
           #include <windows.h>
           #include <bcrypt.h>
           #include <shlwapi.h>
-          #include <shellapi.h>
           #include <filesystem>
           #include <fstream>
           #include <string>
@@ -225,7 +329,7 @@ jobs:
           namespace fs = std::filesystem;
 
           std::wstring GetRoot() {
-              wchar_t buffer[MAX_PATH];
+              wchar_t buffer[MAX_PATH] = {};
               GetModuleFileNameW(nullptr, buffer, MAX_PATH);
               return fs::path(buffer).parent_path().wstring();
           }
@@ -283,7 +387,8 @@ jobs:
                   }
               }
 
-              bool ok = BCryptFinishHash(hash, digest, sizeof(digest), 0) >= 0;
+              bool ok = BCryptFinishHash(
+                  hash, digest, sizeof(digest), 0) >= 0;
 
               BCryptDestroyHash(hash);
               BCryptCloseAlgorithmProvider(algorithm, 0);
@@ -292,9 +397,11 @@ jobs:
 
               std::ostringstream stream;
 
-              for (int i = 0; i < 32; ++i)
+              for (int i = 0; i < 32; ++i) {
                   stream << std::hex << std::setw(2)
-                         << std::setfill('0') << (int)digest[i];
+                         << std::setfill('0')
+                         << static_cast<unsigned int>(digest[i]);
+              }
 
               output = stream.str();
               return true;
@@ -322,7 +429,8 @@ jobs:
           };
 
           BOOL CALLBACK FindWindowCallback(HWND hwnd, LPARAM parameter) {
-              auto* search = reinterpret_cast<WindowSearch*>(parameter);
+              auto* search =
+                  reinterpret_cast<WindowSearch*>(parameter);
 
               DWORD pid = 0;
               GetWindowThreadProcessId(hwnd, &pid);
@@ -357,8 +465,10 @@ jobs:
                               search.hwnd, HWND_TOP,
                               monitor.rcMonitor.left,
                               monitor.rcMonitor.top,
-                              monitor.rcMonitor.right - monitor.rcMonitor.left,
-                              monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+                              monitor.rcMonitor.right -
+                                  monitor.rcMonitor.left,
+                              monitor.rcMonitor.bottom -
+                                  monitor.rcMonitor.top,
                               SWP_FRAMECHANGED | SWP_SHOWWINDOW);
 
                           return;
@@ -374,7 +484,7 @@ jobs:
 
               fs::path root = GetRoot();
 
-              // Fail silently before starting CEF.
+              // Integrity failure: exit silently.
               if (!VerifyFiles(root))
                   return 23;
 
@@ -386,12 +496,13 @@ jobs:
 
               std::wstring gamePath = game.wstring();
 
-              for (auto& ch : gamePath)
+              for (auto& ch : gamePath) {
                   if (ch == L'\\') ch = L'/';
+              }
 
               std::wstring url = L"file:///" + gamePath;
 
-              wchar_t escaped[32768];
+              wchar_t escaped[32768] = {};
               DWORD escapedLength = 32768;
 
               if (UrlEscapeW(
@@ -423,6 +534,7 @@ jobs:
               WaitForSingleObject(process.hProcess, INFINITE);
 
               DWORD exitCode = 0;
+
               GetExitCodeProcess(process.hProcess, &exitCode);
               CloseHandle(process.hProcess);
 
@@ -450,9 +562,15 @@ jobs:
           }
           '@ | Set-Content launcher.cpp -Encoding utf8
 
+      # -------------------------------
+      # COMPILE LAUNCHER
+      # -------------------------------
+
       - name: Compile launcher
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+
           cl.exe /nologo /O2 /EHsc /std:c++17 `
             launcher.cpp `
             /Fe:dist/PlasticBottleSimulator.exe `
@@ -462,10 +580,23 @@ jobs:
             throw "Native launcher compilation failed."
           }
 
+          Write-Host "Launcher compiled."
+
+      # -------------------------------
+      # PACKAGE
+      # -------------------------------
+
       - name: Create ZIP package
         shell: pwsh
+        timeout-minutes: 15
         run: |
+          $ErrorActionPreference = "Stop"
+
           $zip = "${{ matrix.artifact }}.zip"
+
+          if (Test-Path $zip) {
+            Remove-Item $zip -Force
+          }
 
           Compress-Archive `
             -Path "dist/*" `
@@ -477,6 +608,7 @@ jobs:
           }
 
           Write-Host "Created $zip"
+          Write-Host "Package size: $((Get-Item $zip).Length) bytes"
 
       - name: Upload Windows package
         uses: actions/upload-artifact@v4
