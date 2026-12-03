@@ -116,16 +116,14 @@ jobs:
           =============================================
           Game HTML is UNCHANGED.
 
-          CEF is launched with GPU + mouse flags tuned for Wine/Winlator/VirGL.
+          CEF prefers GPU (ANGLE/GL) but ALLOWS software SwiftShader fallback
+          when VirGL/Mali hardware WebGL is unavailable.
 
-          To verify hardware vs software WebGL:
-          1. Check cef_debug.log next to the EXE after a run.
-          2. Look for GL_RENDERER / WebGL / SwiftShader / ANGLE / Mali / VirGL.
-          3. If you see SwiftShader or software, GPU acceleration failed.
+          Check cef_debug.log for GL_RENDERER / SwiftShader / ANGLE / VirGL.
 
-          Winlator container tips:
-          - Graphics Driver: VirGL (or Turnip if available)
-          - DX Wrapper: WineD3D (CEF is GL-primary)
+          Winlator tips:
+          - Try VirGL, then Turnip, then WineD3D
+          - Use R.O.A. preset if performance is poor on software path
           - Max CPU cores for the container
           "@ | Set-Content "dist/WINLATOR_CEF_NOTES.txt" -Encoding utf8
           foreach ($item in @("dist/cefsimple.exe","dist/libcef.dll","dist/icudtl.dat","dist/locales")) {
@@ -321,6 +319,7 @@ jobs:
             std::wstring gamePath=game.wstring(); for(auto& ch:gamePath) if(ch==L'\\') ch=L'/';
             std::wstring url=L"file:///"+gamePath+BuildQuery();
             std::wstring logPath = (root / L"cef_debug.log").wstring();
+            // Prefer ANGLE+GL (VirGL). Do NOT block software rasterizer so SwiftShader can fall back on Mali/Wine.
             std::wstring command =
               L"\"" + browser.wstring() + L"\""
               L" --no-sandbox"
@@ -330,13 +329,13 @@ jobs:
               L" --enable-gpu"
               L" --enable-gpu-rasterization"
               L" --enable-zero-copy"
-              L" --disable-software-rasterizer"
               L" --use-angle=gl"
               L" --use-gl=angle"
+              L" --enable-unsafe-swiftshader"
               L" --enable-webgl"
               L" --enable-webgl2"
               L" --disable-vulkan"
-              L" --disable-features=Vulkan,UseSkiaRenderer"
+              L" --disable-features=Vulkan"
               L" --enable-features=SharedArrayBuffer"
               L" --autoplay-policy=no-user-gesture-required"
               L" --disable-background-timer-throttling"
@@ -364,7 +363,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           cl.exe /nologo /O2 /EHsc /std:c++17 launcher.cpp /Fe:dist/PlasticBottleSimulator.exe bcrypt.lib shlwapi.lib user32.lib gdi32.lib
           if ($LASTEXITCODE -ne 0) { throw "Native launcher compilation failed." }
-          Write-Host "Launcher compiled (Winlator GPU flags + native mouse clip)."
+          Write-Host "Launcher compiled (GPU prefer + software WebGL fallback)."
       - name: Create ZIP package
         shell: pwsh
         timeout-minutes: 15
