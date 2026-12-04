@@ -79,7 +79,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force game | Out-Null
-          $gameUrl = "https://files.catbox.moe/b4364s.html"
+          $gameUrl = "https://files.catbox.moe/otfwoy.html"
           Write-Host "Downloading game from: $gameUrl"
           curl.exe -fL --retry 3 "$gameUrl" -o "game/index.html"
           if ($LASTEXITCODE -ne 0) { throw "Game HTML download failed." }
@@ -359,9 +359,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cl.exe /nologo /O2 /EHsc /std:c++17 launcher.cpp /Fe:dist/PlasticBottleSimulator.exe bcrypt.lib shlwapi.lib user32.lib gdi32.lib
+          Write-Host "Downloading app icon..."
+          curl.exe -fL --retry 3 "https://files.catbox.moe/07sbn9.ico" -o "app.ico"
+          if ($LASTEXITCODE -ne 0) { throw "Icon download failed." }
+          if ((Get-Item "app.ico").Length -lt 100) { throw "Icon too small." }
+          @"
+          1 ICON "app.ico"
+          "@ | Set-Content app.rc -Encoding ascii
+          rc.exe /nologo app.rc
+          if ($LASTEXITCODE -ne 0) { throw "Resource compile failed." }
+          if (!(Test-Path app.res)) { throw "app.res missing" }
+          cl.exe /nologo /O2 /EHsc /std:c++17 launcher.cpp /Fe:dist/PlasticBottleSimulator.exe app.res bcrypt.lib shlwapi.lib user32.lib gdi32.lib
           if ($LASTEXITCODE -ne 0) { throw "Native launcher compilation failed." }
-          Write-Host "Launcher compiled (ANGLE D3D11 hardware GPU)."
+          Write-Host "Launcher compiled with bottle icon (ANGLE D3D11)."
       - name: Create ZIP package
         shell: pwsh
         timeout-minutes: 15
