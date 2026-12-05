@@ -73,18 +73,18 @@ jobs:
           $cef = Get-ChildItem cef-download -Directory | Where-Object { $_.Name -like "cef_binary_*" } | Select-Object -First 1
           if (!(Test-Path "$($cef.FullName)/CMakeLists.txt")) { throw "CEF CMakeLists missing" }
           "CEF_ROOT=$($cef.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-      - name: Download game HTML
+      - name: Stage game HTML from repo assets
         shell: pwsh
         timeout-minutes: 5
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force game | Out-Null
-          $gameUrl = "https://drive.usercontent.google.com/download?id=1UTqzIqFOSq1RU4RSbpYkF0TW26o6xLd1&export=download&confirm=t"
-          Write-Host "Downloading game from: $gameUrl"
-          curl.exe -fL --retry 5 --retry-delay 2 "$gameUrl" -o "game/index.html"
-          if ($LASTEXITCODE -ne 0) { throw "Game HTML download failed." }
-          if ((Get-Item "game/index.html").Length -lt 100000) { throw "Game HTML too small." }
-          Write-Host "Game downloaded: $((Get-Item game/index.html).Length) bytes"
+          $src = "assets/Plastic_Bottle_Simulator_PC.html"
+          if (!(Test-Path $src)) { throw "Missing $src in repo" }
+          Copy-Item $src "game/index.html" -Force
+          $len = (Get-Item "game/index.html").Length
+          if ($len -lt 1000000) { throw "Game HTML too small: $len bytes" }
+          Write-Host "Game staged from repo assets: $len bytes"
       - name: Configure CEF application
         shell: pwsh
         timeout-minutes: 10
@@ -363,9 +363,7 @@ jobs:
             $b64 = Get-Content -Raw "assets/pbs_icon.ico.b64"
             [IO.File]::WriteAllBytes("$pwd/app.ico", [Convert]::FromBase64String($b64.Trim()))
           } else {
-            curl.exe -fL --retry 3 "https://raw.githubusercontent.com/SStudiozz/PlasticBottleSimulator-Windows/main/assets/pbs_icon.ico.b64" -o "ico.b64"
-            $b64 = Get-Content -Raw "ico.b64"
-            [IO.File]::WriteAllBytes("$pwd/app.ico", [Convert]::FromBase64String($b64.Trim()))
+            throw "Missing assets/pbs_icon.ico.b64"
           }
           if (!(Test-Path "app.ico") -or ((Get-Item "app.ico").Length -lt 100)) { throw "Icon missing or too small." }
           Write-Host "Icon bytes: $((Get-Item app.ico).Length)"
