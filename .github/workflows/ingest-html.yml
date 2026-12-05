@@ -12,34 +12,37 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download HTML from Drive
         run: |
+          set -e
           mkdir -p game
+          echo "Downloading HTML..."
           curl -fL --retry 5 --retry-delay 2 \
             "https://drive.usercontent.google.com/download?id=1UTqzIqFOSq1RU4RSbpYkF0TW26o6xLd1&export=download&confirm=t" \
             -o game/index.html
-          ls -la game/index.html
-          test $(stat -c%s game/index.html) -gt 1000000
+          SIZE=$(stat -c%s game/index.html)
+          echo "Downloaded $SIZE bytes"
+          if [ "$SIZE" -lt 1000000 ]; then
+            echo "File too small"
+            head -c 500 game/index.html || true
+            exit 1
+          fi
           head -c 80 game/index.html
           echo
 
-      - name: Decode icon if present
+      - name: Commit and push HTML
         run: |
-          if [ -f assets/pbs_icon.ico.b64 ]; then
-            base64 -d assets/pbs_icon.ico.b64 > assets/pbs_icon.ico || true
-            ls -la assets/pbs_icon.ico || true
-          fi
-
-      - name: Commit HTML into repo
-        run: |
+          set -e
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add game/index.html
           git status
           if git diff --staged --quiet; then
-            echo "No changes to commit"
+            echo "No changes"
           else
             git commit -m "Add Plastic_Bottle_Simulator game HTML (16.9 MB)"
-            git push
+            git push origin HEAD:main
           fi
